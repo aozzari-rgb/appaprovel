@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Approval App - Frontend</title>
+    <style>
+        :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;line-height:1.4;color:#222}
+        body{max-width:900px;margin:32px auto;padding:0 16px}
+        h1{font-size:1.6rem;margin:0 0 16px}
+        form.card, .card {background:#fff;border:1px solid #e6e6e6;border-radius:8px;padding:16px;margin-bottom:16px;box-shadow:0 1px 2px rgba(0,0,0,0.03)}
+        label{display:block;font-size:.9rem;margin-bottom:6px}
+        input[type="text"], textarea{width:100%;padding:8px;border:1px solid #dcdcdc;border-radius:6px;font-size:0.95rem}
+        textarea{resize:vertical;min-height:80px}
+        .row{display:flex;gap:8px;flex-wrap:wrap}
+        button{background:#0b5fff;color:#fff;border:0;padding:8px 12px;border-radius:6px;cursor:pointer}
+        button.secondary{background:#6c757d}
+        button.danger{background:#dc3545}
+        .list{margin-top:8px}
+        .item{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid #f0f0f0}
+        .item:first-child{border-top:0}
+        .meta{font-size:.85rem;color:#666}
+        .badge{padding:4px 8px;border-radius:999px;font-weight:600;font-size:.8rem}
+        .badge.pending{background:#fff7e6;color:#a06a00;border:1px solid #ffeabb}
+        .badge.approved{background:#e8f8ef;color:#117a3a;border:1px solid #c6edd3}
+        .badge.rejected{background:#ffeef0;color:#a12b34;border:1px solid #ffd0d6}
+        .controls button{margin-left:6px}
+        .msg{font-size:.9rem;margin-bottom:8px;color:#155724;background:#d4edda;padding:8px;border-radius:6px;display:none}
+        .error{color:#721c24;background:#f8d7da;padding:8px;border-radius:6px;display:none}
+        @media (max-width:560px){.row{flex-direction:column}}
+    </style>
+</head>
+<body>
+    <h1>Approval App</h1>
+
+    <div id="msg" class="msg"></div>
+    <div id="err" class="error"></div>
+
+    <form id="createForm" class="card" autocomplete="off">
+        <label for="title">Title</label>
+        <input id="title" name="title" type="text" required />
+
+        <label for="description" style="margin-top:8px">Description</label>
+        <textarea id="description" name="description" required></textarea>
+
+        <div style="margin-top:12px" class="row">
+            <button type="submit">Create Request</button>
+            <button id="refreshBtn" type="button" class="secondary">Refresh</button>
+            <button id="clearBtn" type="button" class="secondary">Clear</button>
+        </div>
+    </form>
+
+    <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong>Requests</strong>
+            <div class="meta">Auto-refresh on create / manual refresh</div>
+        </div>
+        <div id="list" class="list" aria-live="polite"></div>
+    </div>
+
+    <script>
+        // Configure your backend URL if different
+        const API_BASE = 'http://localhost:3000';
+
+        const listEl = document.getElementById('list');
+        const form = document.getElementById('createForm');
+        const msgEl = document.getElementById('msg');
+        const errEl = document.getElementById('err');
+        const refreshBtn = document.getElementById('refreshBtn');
+        const clearBtn = document.getElementById('clearBtn');
+
+        function showMessage(text) {
+            errEl.style.display = 'none';
+            msgEl.textContent = text;
+            msgEl.style.display = 'block';
+            setTimeout(()=> msgEl.style.display = 'none', 3500);
+        }
+        function showError(text) {
+            msgEl.style.display = 'none';
+            errEl.textContent = text;
+            errEl.style.display = 'block';
+            setTimeout(()=> errEl.style.display = 'none', 5000);
+        }
+
+        function statusClass(status) {
+            if(!status) return 'pending';
+            return status === 'approved' ? 'approved' : status === 'rejected' ? 'rejected' : 'pending';
+        }
+
+        async function fetchApprovals() {
+            try {
+                const res = await fetch(API_BASE + '/approvals');
+                if (!res.ok) throw new Error('Failed to load requests');
+                const data = await res.json();
+                renderList(data);
+            } catch (err) {
+                showError(err.message);
+            }
+        }
+
+        function renderList(items = []) {
+            if (!items.length) {
+                listEl.innerHTML = '<div class="meta" style="padding:12px 0">No requests yet.</div>';
+                return;
+            }
+            listEl.innerHTML = '';
+            items.forEach(item => {
+                const div = document.createElement('div');
+                div.className = 'item';
+                const left = document.createElement('div');
+                left.style.flex = '1';
+                left.innerHTML = `
+                    <div style="display:flex;align-items:center;gap:8px">
+                        <strong>${escapeHtml(item.title)}</strong>
+                        <span class="badge ${statusClass(item.status)}">${item.status || 'pending'}</span>
+                    </div>
+                    <div class="meta" style="margin-top:6px">${escapeHtml(item.description || '')}</div>
+                    <div class="meta" style="margin-top:6px">ID: ${escapeHtml(item.id || '')} • ${new Date(item.createdAt || Date.now()).toLocaleString()}</div>
+                `;
+                const controls = document.createElement('div');
+                controls.className = 'controls';
+                // Approve button
+                const approveBtn = document.createElement('button');
+                approveBtn.textContent = 'Approve';
+                approveBtn.onclick = ()=> updateStatus(item.id, 'approved');
+                approveBtn.disabled = item.status === 'approved';
+                // Reject
+                const rejectBtn = document.createElement('button');
+                rejectBtn.textContent = 'Reject';
+                rejectBtn.className = 'danger';
+                rejectBtn.onclick = ()=> updateStatus(item.id, 'rejected');
+                rejectBtn.disabled = item.status === 'rejected';
+                // Delete
+                const deleteBtn = document.createElement('button');
+                deleteBtn.textContent = 'Delete';
+                deleteBtn.className = 'secondary';
+                deleteBtn.onclick = ()=> deleteRequest(item.id);
+
+                controls.appendChild(approveBtn);
+                controls.appendChild(rejectBtn);
+                controls.appendChild(deleteBtn);
+
+                div.appendChild(left);
+                div.appendChild(controls);
+                listEl.appendChild(div);
+            });
+        }
+
+        async function updateStatus(id, status) {
+            try {
+                const res = await fetch(`${API_BASE}/approvals/${encodeURIComponent(id)}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status })
+                });
+                if (!res.ok) {
+                    const err = await res.json().catch(()=>({message:'Update failed'}));
+                    throw new Error(err.message || 'Update failed');
+                }
+                showMessage('Status updated');
+                fetchApprovals();
+            } catch (err) {
+                showError(err.message);
+            }
+        }
+
+        async function deleteRequest(id) {
+            if (!confirm('Delete this request?')) return;
+            try {
+                const res = await fetch(`${API_BASE}/approvals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+                if (!res.ok) throw new Error('Delete failed');
+                showMessage('Deleted');
+                fetchApprovals();
+            } catch (err) {
+                showError(err.message);
+            }
+        }
+
+        async function createRequest(data) {
+            try {
+                const res = await fetch(API_BASE + '/approvals', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+                if (!res.ok) {
+                    const err = await res.json().catch(()=>({message:'Create failed'}));
+                    throw new Error(err.message || 'Create failed');
+                }
+                showMessage('Request created');
+                fetchApprovals();
+            } catch (err) {
+                showError(err.message);
+            }
+        }
+
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const title = form.title.value.trim();
+            const description = form.description.value.trim();
+            if (!title) { showError('Title is required'); return; }
+            createRequest({ title, description });
+            form.reset();
+        });
+
+        refreshBtn.addEventListener('click', ()=> fetchApprovals());
+        clearBtn.addEventListener('click', ()=> { form.reset(); });
+
+        // basic HTML escaping
+        function escapeHtml(str='') {
+            return String(str)
+                .replaceAll('&','&amp;')
+                .replaceAll('<','&lt;')
+                .replaceAll('>','&gt;')
+                .replaceAll('"','&quot;')
+                .replaceAll("'",'&#39;');
+        }
+
+        // load on start
+        fetchApprovals();
+    </script>
+</body>
+</html>
